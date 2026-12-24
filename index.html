@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; connect-src 'none'; img-src data:; form-action 'none'; base-uri 'none'">
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#182233;background:#f2f5fa;line-height:1.6}
+*{box-sizing:border-box}body{margin:0;padding:24px 14px}
+main{max-width:560px;margin:auto;background:white;border:1px solid #dce3eb;border-radius:24px;padding:26px;box-shadow:0 18px 50px #1f355010}
+h1{font-size:clamp(22px,5vw,30px);margin:0 0 5px;letter-spacing:-.035em}
+.sub{color:#526176;font-size:14px;margin:0 0 24px}label{font-weight:650;display:block;margin-bottom:7px;font-size:14px}
+select,input,button{font:inherit}
+select,input[type=password]{width:100%;padding:12px;border:1px solid #b9c6d6;border-radius:11px;color:#182233;background:white}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
+.consent{display:flex;gap:9px;align-items:flex-start;font-weight:400;margin:16px 0;color:#475569;font-size:13px}
+.consent input{margin-top:6px;accent-color:#1967d2}
+.rec{border:1px solid #dce3eb;background:#f8fafc;text-align:center;border-radius:18px;padding:24px 16px}
+.timer{font-size:50px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.03em;line-height:1.2}
+.state{font-size:14px;color:#526176;margin:6px 0 20px}
+button{border:0;border-radius:12px;font-weight:700;cursor:pointer;padding:12px 15px;min-height:46px}
+button:disabled{opacity:.45;cursor:not-allowed}
+#record{background:#b91c1c;color:white;width:100%;font-size:17px;min-height:54px}
+#stop{background:#19283c;color:white;width:100%;font-size:17px;min-height:54px}
+.secondary{background:#e8eef7;color:#1a3e73;border:1px solid #c8d7ea}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.actions>*{flex:1}
+.status{margin:18px 0 0;padding:13px 14px;border-radius:12px;background:#eef4fc;color:#24466f;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.status.error{background:#fff0f0;color:#9d2424}.status.ok{background:#e6f7ec;color:#17663b}
+.help{font-size:12px;color:#59677a;margin:15px 0 0}
+audio{width:100%;margin-top:14px} [hidden]{display:none!important}
+.file-label{display:block;margin:14px 0 0;font-size:13px;color:#315982;font-weight:500}
+#file{max-width:100%;display:block;font-size:13px}
+@media(max-width:380px){main{padding:17px}.fields{grid-template-columns:1fr}.timer{font-size:42px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>グループ討議録音</h1>
+  <p class="sub" id="connection">GASとの接続を確認しています…</p>
+  <div class="fields">
+    <div><label for="group">グループ</label><select id="group"><option value="">選択してください</option><option value="A">Aグループ</option><option value="B">Bグループ</option><option value="C">Cグループ</option><option value="D">Dグループ</option><option value="E">Eグループ</option></select></div>
+    <div><label>保存先</label><span id="destination">接続確認中</span></div>
+  </div>
+  <label class="consent"><input id="consent" type="checkbox">参加者に録音とAIによる議事録作成について説明し、同意を確認しました。</label>
+  <div class="rec">
+    <div class="timer" id="timer" aria-live="off">00:00</div>
+    <div class="state" id="state">録音待機中</div>
+    <button id="record">● 録音開始</button>
+    <button id="stop" hidden>■ 停止・送信</button>
+    <audio id="preview" controls hidden></audio>
+  </div>
+  <div class="actions">
+    <button id="test" class="secondary">マイクの動作確認</button>
+    <button id="retry" class="secondary" hidden>再送信</button>
+    <button id="download" class="secondary" hidden>音声を端末に保存</button>
+    <button id="reset" class="secondary" hidden>次の録音</button>
+  </div>
+  <label class="file-label" for="file">必要に応じて：端末で録音したファイルを選択</label>
+  <input id="file" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.opus,.webm,.mp4">
+  <div id="status" class="status" role="status" aria-live="polite">最初は「マイクの動作確認」で、端末のマイクを確認してください。</div>
+  <p class="help">試作版：録音は1回15分・10MBまで。録音中は画面を開いたままにしてください。送信完了前にページを閉じると録音が失われるおそれがあります。</p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const maxBytes = 10 * 1024 * 1024, maxSeconds = 15 * 60;
+const formats = [
+  'audio/mp4;codecs=mp4a.40.2','audio/mp4',
+  'audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm'
+];
+const extensionTypes = {m4a:'audio/mp4',mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/opus',webm:'audio/webm'};
+let stream, recorder, pieces=[], size=0, interval, startTime, recordInfo, pending, busy=false, sent=false, previewUrl;
+const params=new URLSearchParams(location.hash.slice(1));
+const channel=params.get('channel')||'', parentOrigin=params.get('origin')||'', assigned=params.get('group')||'';
+let connected=false, bridgeValid=false;
+try {
+  const u=new URL(parentOrigin);
+  bridgeValid=Boolean(window.opener && u.protocol==='https:' && u.origin===parentOrigin &&
+    (u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||/(?:[.-])script\.googleusercontent\.com$/.test(u.hostname)) &&
+    /^[a-f0-9]{32}$/.test(channel) && /^[A-E]$/.test(assigned));
+} catch(e) {}
+function localMode(){
+  $('connection').textContent='GASから起動していません。録音テスト・端末保存のみ可能です。';
+  $('destination').textContent='端末保存のみ';
+}
+function toParent(message){ if(!bridgeValid||!window.opener) return false; try{window.opener.postMessage({...message,channel},parentOrigin);return true;}catch(e){return false} }
+if(bridgeValid){
+  $('group').value=assigned;$('group').disabled=true;
+  $('destination').textContent='共有ドライブ（接続中）';
+  toParent({type:'recorder-ready'});
+  const hello=setInterval(()=>{if(connected){clearInterval(hello);return;}toParent({type:'recorder-ready'});},600);
+  setTimeout(()=>{clearInterval(hello);if(!connected){localMode();status('GASとの接続を確認できません。GASの画面から開き直してください。録音は端末保存のみ可能です。','error')}},6500);
+}else localMode();
+window.addEventListener('message',e=>{
+  if(!bridgeValid||e.source!==window.opener||e.origin!==parentOrigin||e.data?.channel!==channel)return;
+  const m=e.data;
+  if(m.type==='relay-ready'){
+    connected=true;$('connection').textContent='GASに接続済み。録音停止時に共有ドライブへ自動保存します。';$('destination').textContent='共有ドライブ';
+  }else if(m.type==='upload-result'&&m.attempt===currentAttempt){
+    clearTimeout(uploadTimer);currentAttempt=null;
+    if(m.ok){busy=false;sent=true;$('state').textContent='送信完了';$('reset').disabled=false;status('共有ドライブへ保存しました。\n'+m.name,'ok')}
+    else uploadFail(m.message||'GASでの保存結果を確認できません。');
+  }
+});
+
+function status(message, kind='') {$('status').textContent=message;$('status').className='status '+kind}
+function elapsed(){return Math.min(maxSeconds,Math.max(0,Math.floor((Date.now()-startTime)/1000)))}
+function timer(n){$('timer').textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
+function setLocked(value){$('group').disabled=value||bridgeValid;$('consent').disabled=value;$('test').disabled=value;$('file').disabled=value}
+function ready(){return /^[A-E]$/.test($('group').value) && $('consent').checked }
+function checkReady(){if(!ready()){status('グループ、録音への同意を確認してください。','error');return false;}return true;}
+function id(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')}
+function info(){return {group:$('group').value,id:id(),recordedAt:Date.now()}}
+function policyState(){try {const p=document.permissionsPolicy||document.featurePolicy;return p&&typeof p.allowsFeature==='function'?p.allowsFeature('microphone'):null}catch(e){return null}}
+function diagnostic(e){
+  const p=policyState();
+  if(!window.isSecureContext) return '安全なHTTPSページではないため、マイクを利用できません。';
+  if(p===false) return 'このページではマイクがPermissions Policyで禁止されています。端末・ブラウザの組織ポリシーを確認してください。';
+  if(!navigator.mediaDevices?.getUserMedia) return 'このブラウザでマイクのAPIを利用できません。';
+  if(e?.name==='NotAllowedError'||e?.name==='SecurityError') return 'マイクの利用が許可されませんでした。端末・ブラウザ・組織の設定を確認してください。';
+  if(e?.name==='NotFoundError') return '利用できるマイクがありません。';
+  if(e?.name==='NotReadableError') return 'マイクが他のアプリで使用中か、端末の設定で使用できません。';
+  return '録音エラー：'+(e?.message||e?.name||'不明');
+}
+async function getMic(){
+  if(policyState()===false) throw new DOMException('マイクがページのポリシーで禁止されています。','NotAllowedError');
+  if(!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMediaを利用できません。');
+  return navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1}},video:false});
+}
+function release(){stream?.getTracks().forEach(t=>t.stop());stream=null;clearInterval(interval)}
+function showPending(){
+  $('record').hidden=true;$('stop').hidden=true;
+  $('download').hidden=false;$('reset').hidden=false;$('retry').hidden=true;
+  if(previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl=URL.createObjectURL(pending.blob);$('preview').src=previewUrl;$('preview').hidden=false;
+  $('state').textContent='録音データを保持中';
+}
+$('test').onclick=async()=>{
+  if(busy||pending)return;
+  $('test').disabled=true;$('record').disabled=true;$('file').disabled=true;
+  try{
+    const s=await getMic();s.getTracks().forEach(t=>t.stop());
+    if(typeof MediaRecorder==='undefined') throw new Error('MediaRecorderを利用できません。');
+    status('マイク利用OK。録音開始・停止のテストに進めます。','ok');
+  }catch(e){status(diagnostic(e),'error')}
+  finally{$('test').disabled=false;$('record').disabled=false;$('file').disabled=false;}
+};
+$('record').onclick=async()=>{
+  if(busy||pending||!checkReady())return;
+  busy=true;$('record').disabled=true;setLocked(true);
+  try{
+    stream=await getMic();
+    if(typeof MediaRecorder==='undefined')throw new Error('MediaRecorderを利用できません。');
+    const mime=formats.find(x=>MediaRecorder.isTypeSupported(x));
+    recorder=new MediaRecorder(stream,mime?{mimeType:mime,audioBitsPerSecond:48000}:{audioBitsPerSecond:48000});
+    pieces=[];size=0;recordInfo=info();startTime=Date.now();
+    recorder.ondataavailable=e=>{
+      if(e.data.size){pieces.push(e.data);size+=e.data.size;}
+      if(size>=maxBytes*0.95 && recorder.state==='recording') stopRecording();
+    };
+    recorder.onerror=e=>{status('録音中に問題が発生しました：'+(e.error?.message||'不明'),'error');if(recorder.state==='recording')stopRecording()};
+    recorder.onstop=()=>{
+      const durationSeconds=elapsed(), type=recorder.mimeType||pieces[0]?.type||'';
+      const blob=new Blob(pieces,{type}); release();busy=false;
+      if(!blob.size){status('録音が空です。もう一度試してください。','error');reset();return;}
+      pending={...recordInfo,durationSeconds,blob,mime:type};showPending();upload();
+    };
+    recorder.start(1000);$('record').hidden=true;$('stop').hidden=false;$('state').textContent='録音中';
+    timer(0);status('録音中です。この画面を閉じないでください。');interval=setInterval(()=>{timer(elapsed());if(elapsed()>=maxSeconds)stopRecording()},500);
+  }catch(e){release();busy=false;setLocked(false);$('record').disabled=false;status(diagnostic(e),'error')}
+};
+function stopRecording(){
+  if(recorder?.state==='recording'){$('stop').disabled=true;$('state').textContent='録音を停止しています…';recorder.stop()}
+}
+$('stop').onclick=stopRecording;
+function uploadFail(message){
+  busy=false;$('download').disabled=false;$('reset').disabled=false;$('retry').hidden=!connected;$('state').textContent='送信未確認';
+  status('送信未確認：'+message+'\n音声は保持中です。再送信するか、端末へ保存してください。','error');
+}
+let currentAttempt=null,uploadTimer;
+function upload(){
+  if(busy||!pending||sent)return;
+  if(!connected||!window.opener){uploadFail('GASの画面と接続していません。録音データを端末に保存してください。');return;}
+  if(pending.blob.size>maxBytes){uploadFail('10MBを超えています。端末へ保存し、別の方法で提出してください。');return;}
+  busy=true;$('retry').hidden=true;$('download').disabled=false;$('reset').disabled=true;$('state').textContent='送信中';status('共有ドライブに保存しています…');
+  const attempt=id();currentAttempt=attempt;
+  uploadTimer=setTimeout(()=>{if(currentAttempt===attempt){currentAttempt=null;uploadFail('GASの応答を確認できません。再送信できます。')}},125000);
+  if(!toParent({type:'upload-recording',attempt,recording:{group:pending.group,id:pending.id,recordedAt:pending.recordedAt,durationSeconds:pending.durationSeconds,mime:pending.mime,blob:pending.blob}})){
+    clearTimeout(uploadTimer);currentAttempt=null;uploadFail('GASとの通信が切断されています。');
+  }
+}
+$('retry').onclick=upload;
+$('download').onclick=()=>{
+  if(!pending)return;
+  const type=pending.mime.split(';')[0].toLowerCase(), ext=Object.entries(extensionTypes).find(([k,v])=>v===type)?.[0]||'bin';
+  const a=document.createElement('a');a.href=previewUrl;a.download=pending.group+'グループ_'+new Date(pending.recordedAt).toISOString().replace(/[:.]/g,'-')+'.'+ext;document.body.appendChild(a);a.click();a.remove();
+};
+function reset(){
+  if(busy)return;
+  if(pending&&!sent&&!confirm('未送信の録音データを破棄しますか？必要なら先に端末へ保存してください。'))return;
+  if(previewUrl)URL.revokeObjectURL(previewUrl);
+  pending=null;sent=false;previewUrl=null;pieces=[];$('preview').removeAttribute('src');$('preview').hidden=true;
+  $('record').hidden=false;$('record').disabled=false;$('stop').hidden=true;$('stop').disabled=false;
+  $('retry').hidden=true;$('download').hidden=true;$('reset').hidden=true;$('file').value='';setLocked(false);
+  timer(0);$('state').textContent='録音待機中';status('次の録音を開始できます。');
+}
+$('reset').onclick=reset;
+$('file').onchange=()=>{
+  const f=$('file').files[0];if(!f)return;
+  if(busy||pending||!checkReady()){$('file').value='';return;}
+  const ext=f.name.split('.').pop().toLowerCase(),mime=extensionTypes[ext]||f.type;
+  if(!mime){status('対応音声ファイルを選択してください。','error');return;}
+  setLocked(true);pending={...info(),durationSeconds:0,blob:f,mime};showPending();upload();
+};
+window.addEventListener('beforeunload',e=>{if(busy||(pending&&!sent)){e.preventDefault();e.returnValue='';}});
+</script>
+</body>
+</html>
