@@ -39,7 +39,7 @@ audio{width:100%;margin-top:14px} [hidden]{display:none!important}
   <h1>グループ討議録音</h1>
   <p class="sub" id="connection">GASとの接続を確認しています…</p>
   <div class="fields">
-    <div><label for="group">グループ</label><select id="group"><option value="">選択してください</option><option value="A">Aグループ</option><option value="B">Bグループ</option><option value="C">Cグループ</option><option value="D">Dグループ</option><option value="E">Eグループ</option></select></div>
+    <div><label for="group">グループ</label><select id="group"><option value="">選択してください</option><option value="A">Aグループ</option><option value="B">Bグループ</option><option value="C">Cグループ</option><option value="D">Dグループ</option><option value="E">Eグループ</option><option value="F">Fグループ</option><option value="G">Gグループ</option></select></div>
     <div><label>保存先</label><span id="destination">接続確認中</span></div>
   </div>
   <label class="consent"><input id="consent" type="checkbox">参加者に録音とAIによる議事録作成について説明し、同意を確認しました。</label>
@@ -78,7 +78,7 @@ try {
   const u=new URL(parentOrigin);
   bridgeValid=Boolean(window.opener && u.protocol==='https:' && u.origin===parentOrigin &&
     (u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||/(?:[.-])script\.googleusercontent\.com$/.test(u.hostname)) &&
-    /^[a-f0-9]{32}$/.test(channel) && /^[A-E]$/.test(assigned));
+    /^[a-f0-9]{32}$/.test(channel) && /^[A-G]$/.test(assigned));
 } catch(e) {}
 function localMode(){
   $('connection').textContent='GASから起動していません。録音テスト・端末保存のみ可能です。';
@@ -108,7 +108,7 @@ function status(message, kind='') {$('status').textContent=message;$('status').c
 function elapsed(){return Math.min(maxSeconds,Math.max(0,Math.floor((Date.now()-startTime)/1000)))}
 function timer(n){$('timer').textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
 function setLocked(value){$('group').disabled=value||bridgeValid;$('consent').disabled=value;$('test').disabled=value;$('file').disabled=value}
-function ready(){return /^[A-E]$/.test($('group').value) && $('consent').checked }
+function ready(){return /^[A-G]$/.test($('group').value) && $('consent').checked }
 function checkReady(){if(!ready()){status('グループ、録音への同意を確認してください。','error');return false;}return true;}
 function id(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')}
 function info(){return {group:$('group').value,id:id(),recordedAt:Date.now()}}
